@@ -236,7 +236,7 @@ fn should_refresh_on_global(global: &GlobalObject<&pipewire::spa::utils::dict::D
 enum VideoNode {
     /// A screen or window being shared: a `Video/Source` with no device
     /// behind it, as the desktop portal's screen-cast streams are
-    /// (`xdph-streaming-*`). Cameras have `device.api` (v4l2, libcamera).
+    /// (`xdph-streaming-*`). See [`is_screen_cast`].
     Screen,
     /// An app taking video (`Stream/Input/Video`), by name: a camera or a
     /// shared screen through PipeWire.
@@ -248,7 +248,7 @@ fn video_node(global: &GlobalObject<&pipewire::spa::utils::dict::DictRef>) -> Op
         return None;
     }
     match prop_value(global, &keys::MEDIA_CLASS)? {
-        "Video/Source" if prop_value(global, "device.api").is_none() => Some(VideoNode::Screen),
+        "Video/Source" if is_screen_cast(|key| prop_value(global, key)) => Some(VideoNode::Screen),
         "Stream/Input/Video" => {
             let name = ["application.name", "application.process.binary", "node.name"]
                 .iter()
@@ -258,6 +258,17 @@ fn video_node(global: &GlobalObject<&pipewire::spa::utils::dict::DictRef>) -> Op
         }
         _ => None,
     }
+}
+
+/// Whether a `Video/Source` node, by the properties its registry global
+/// carries, is a screen cast rather than a camera.
+///
+/// A global carries only some of a node's properties: a v4l2 or libcamera
+/// camera announces `device.id` and `media.role = "Camera"` but not
+/// `device.api`, which only the node's full info has. Testing `device.api`
+/// alone made every machine with a camera show a shared screen for good.
+fn is_screen_cast<'a>(prop: impl Fn(&str) -> Option<&'a str>) -> bool {
+    prop("device.id").is_none() && prop("device.api").is_none() && prop("media.role") != Some("Camera")
 }
 
 /// `{"screens": n, "clients": [names]}` on the `video` channel.
@@ -458,5 +469,33 @@ fn notify_default_sink_changed(new_sink_raw: &str) {
 pub(crate) fn update_last_synced_state(sink_name: &str) {
     if let Ok(mut lock) = LAST_SYNCED_STATE.lock() {
         *lock = (sink_name.to_string(), Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_screen_cast;
+    use std::collections::HashMap;
+
+    fn cast(props: &[(&'static str, &'static str)]) -> bool {
+        let props: HashMap<&str, &'static str> = props.iter().copied().collect();
+        is_screen_cast(|key| props.get(key).copied())
+    }
+
+    #[test]
+    fn a_camera_as_the_registry_announces_it_is_not_a_screen() {
+        // The integrated camera's global, as `pw-cli ls Node` lists it.
+        assert!(!cast(&[
+            ("object.path", "v4l2:/dev/video0"),
+            ("device.id", "59"),
+            ("node.name", "v4l2_input.pci-0000_06_00.3-usb-0_3_1.0"),
+            ("media.class", "Video/Source"),
+            ("media.role", "Camera"),
+        ]));
+    }
+
+    #[test]
+    fn a_portal_stream_is_a_screen() {
+        assert!(cast(&[("node.name", "xdph-streaming-0"), ("media.class", "Video/Source")]));
     }
 }

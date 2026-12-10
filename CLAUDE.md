@@ -528,7 +528,10 @@ monitor. The camera is whoever holds `/dev/video*` open: an inotify watch
 of opens and closes (nothing holds a camera open while idle), then a scan
 of `/proc` names the holders; when PipeWire holds it, the apps taking video
 from PipeWire are named instead. A shared screen is a PipeWire
-`Video/Source` with no `device.api` (the portal's screen-cast stream); the
+`Video/Source` with no device behind it (the portal's screen-cast stream):
+no `device.id` and no `media.role = "Camera"` on its registry global,
+which never carries `device.api` (testing that alone showed every camera
+as a shared screen; `pw-cli ls Node` shows what a global carries). The
 audio monitor publishes those and the video clients on the `video`
 channel. Debug builds watch `STRATUM_VIDEO_DIR` instead of `/dev`, so a
 test opens a stand-in file, never the camera. Test the microphone and
